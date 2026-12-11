@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROP 30-Day Mortality Calculator</title>
+<style>
+  :root { --ink:#1d2433; --muted:#5b6474; --line:#d9dde4; --bg:#f6f7f9; --low:#2e7d4f; --mid:#b7791f; --high:#c0392b; --vhigh:#7b1e1e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:620px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:1.35rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.9rem; margin:0 0 18px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:14px; }
+  label { display:block; font-weight:600; font-size:.92rem; margin:12px 0 6px; }
+  label:first-child { margin-top:0; }
+  select, input[type=number] { width:100%; padding:9px 10px; font-size:1rem; border:1px solid var(--line); border-radius:7px; background:#fff; }
+  .seg { display:flex; gap:6px; flex-wrap:wrap; }
+  .seg button { flex:1; min-width:44px; padding:9px 6px; font-size:.95rem; border:1px solid var(--line); border-radius:7px; background:#fff; cursor:pointer; }
+  .seg button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .result { text-align:center; }
+  .risk { font-size:2.6rem; font-weight:700; margin:4px 0; }
+  .band { display:inline-block; padding:4px 12px; border-radius:999px; color:#fff; font-size:.9rem; font-weight:600; }
+  .bar { position:relative; height:10px; border-radius:5px; margin:16px 0 6px; background:linear-gradient(90deg,var(--low) 0 25%,var(--mid) 25% 50%,var(--high) 50% 75%,var(--vhigh) 75% 100%); }
+  .mark { position:absolute; top:-5px; width:4px; height:20px; background:var(--ink); border-radius:2px; transform:translateX(-2px); }
+  .ticks { display:flex; justify-content:space-between; font-size:.75rem; color:var(--muted); }
+  .obs { font-size:.85rem; color:var(--muted); margin-top:12px; }
+  details { font-size:.85rem; color:var(--muted); }
+  table { border-collapse:collapse; width:100%; margin-top:8px; }
+  td, th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  .note { font-size:.8rem; color:var(--muted); line-height:1.45; }
+</style>
+</head>
+<body>
+<main>
+  <h1>30-Day Mortality Risk After Palliative RT Consultation</h1>
+  <p class="sub">Palliative Radiotherapy and Oligometastases Program (PROP), Princess Margaret Cancer Centre</p>
+
+  <div class="card">
+    <label for="age">Age at consultation (years)</label>
+    <input id="age" type="number" min="18" max="100" step="1" value="68">
+
+    <label>Sex</label>
+    <div class="seg" data-name="sex">
+      <button data-v="female" class="on">Female</button>
+      <button data-v="male">Male</button>
+    </div>
+
+    <label>ECOG performance status</label>
+    <div class="seg" data-name="ecog">
+      <button data-v="0">0</button>
+      <button data-v="1" class="on">1</button>
+      <button data-v="2">2</button>
+      <button data-v="3">3</button>
+      <button data-v="4">4</button>
+    </div>
+
+    <label for="tumour">Primary tumour group</label>
+    <select id="tumour">
+      <option value="breast">Breast</option>
+      <option value="gi">Gastrointestinal</option>
+      <option value="gu">Genitourinary (prostate, kidney, other GU)</option>
+      <option value="gyn">Gynaecologic</option>
+      <option value="lung" selected>Lung</option>
+      <option value="other">Other</option>
+    </select>
+
+    <label>Charlson Comorbidity Index</label>
+    <div class="seg" data-name="cci">
+      <button data-v="0" class="on">0</button>
+      <button data-v="12">1–2</button>
+      <button data-v="34">3–4</button>
+      <button data-v="5">≥5</button>
+    </div>
+  </div>
+
+  <div class="card result">
+    <div>Predicted 30-day mortality</div>
+    <div class="risk" id="risk">—</div>
+    <span class="band" id="band">—</span>
+    <div class="bar"><div class="mark" id="mark"></div></div>
+    <div class="ticks"><span>0%</span><span>5%</span><span>10%</span><span>20%</span><span>40%+</span></div>
+    <div class="obs" id="obs"></div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Model details</summary>
+      <p>Multivariable logistic regression fitted to 1,563 patients (138 deaths within 30 days) assessed in PROP, January 2023 – December 2025. Predictors are limited to information available at consultation; treatment decisions are not included. Apparent AUC 0.68 (95% CI 0.63–0.73); bootstrap optimism-corrected C-index 0.65; calibration slope 0.81 (1,000 resamples).</p>
+      <table id="coef"></table>
+    </details>
+  </div>
+
+  <p class="note">For research and decision-support use alongside clinical judgement. This model has been internally but not externally validated and should not be used as the sole basis for treatment decisions.</p>
+</main>
+<script>
+  // Coefficients from lrm(Mortality30_bin ~ Age_at_Consultation + Sex + Latest_ECOG_Value + Primary_Group2 + CCI_Category)
+  // Reference categories: female, breast, CCI 0.
+  const B = {
+    intercept: -4.7794, age: 0.0172, male: 0.2422, ecog: 0.3809,
+    tumour: { breast: 0, gi: 0.6160, gu: -0.6085, gyn: 0.3706, lung: 0.3760, other: 0.2206 },
+    cci: { "0": 0, "12": 0.3464, "34": 0.1395, "5": 0.9117 }
+  };
+  // Observed 30-day mortality in the development cohort by predicted-risk band.
+  const BANDS = [
+    { max: 0.05, label: "Low (<5%)",            colour: "var(--low)",   obs: "3.7% (16/430)" },
+    { max: 0.10, label: "Intermediate (5–10%)", colour: "var(--mid)",   obs: "7.8% (49/625)" },
+    { max: 0.20, label: "High (10–20%)",        colour: "var(--high)",  obs: "12.2% (52/427)" },
+    { max: 1.01, label: "Very high (>20%)",     colour: "var(--vhigh)", obs: "25.9% (21/81)" }
+  ];
+  const state = { sex: "female", ecog: "1", cci: "0" };
+
+  document.querySelectorAll(".seg").forEach(seg => {
+    seg.addEventListener("click", e => {
+      const b = e.target.closest("button"); if (!b) return;
+      seg.querySelectorAll("button").forEach(x => x.classList.remove("on"));
+      b.classList.add("on");
+      state[seg.dataset.name] = b.dataset.v;
+      update();
+    });
+  });
+  ["age", "tumour"].forEach(id => document.getElementById(id).addEventListener("input", update));
+
+  function predict(age, sex, ecog, tumour, cci) {
+    const lp = B.intercept + B.age * age + (sex === "male" ? B.male : 0) + B.ecog * ecog + B.tumour[tumour] + B.cci[cci];
+    return 1 / (1 + Math.exp(-lp));
+  }
+  // Position on a piecewise scale matching the tick labels (0, 5, 10, 20, 40%+).
+  function barPos(p) {
+    const pts = [[0, 0], [0.05, 25], [0.10, 50], [0.20, 75], [0.40, 100]];
+    if (p >= 0.40) return 100;
+    for (let i = 1; i < pts.length; i++) {
+      if (p <= pts[i][0]) {
+        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+        return y0 + (p - x0) / (x1 - x0) * (y1 - y0);
+      }
+    }
+  }
+  function update() {
+    let age = parseFloat(document.getElementById("age").value);
+    if (isNaN(age)) age = 68;
+    age = Math.min(100, Math.max(18, age));
+    const p = predict(age, state.sex, parseInt(state.ecog, 10), document.getElementById("tumour").value, state.cci);
+    const band = BANDS.find(b => p < b.max);
+    document.getElementById("risk").textContent = (p * 100).toFixed(1) + "%";
+    const el = document.getElementById("band");
+    el.textContent = band.label; el.style.background = band.colour;
+    document.getElementById("mark").style.left = barPos(p) + "%";
+    document.getElementById("obs").textContent = "Observed 30-day mortality in this risk band in the development cohort: " + band.obs;
+  }
+  const rows = [["Intercept", B.intercept], ["Age (per year)", B.age], ["Male sex", B.male], ["ECOG (per point)", B.ecog],
+    ["GI vs breast", B.tumour.gi], ["GU vs breast", B.tumour.gu], ["Gynaecologic vs breast", B.tumour.gyn],
+    ["Lung vs breast", B.tumour.lung], ["Other vs breast", B.tumour.other],
+    ["CCI 1–2 vs 0", B.cci["12"]], ["CCI 3–4 vs 0", B.cci["34"]], ["CCI ≥5 vs 0", B.cci["5"]]];
+  document.getElementById("coef").innerHTML = "<tr><th>Term</th><th>Coefficient</th></tr>" +
+    rows.map(r => `<tr><td>${r[0]}</td><td>${r[1].toFixed(4)}</td></tr>`).join("");
+  update();
+</script>
+</body>
+</html>
